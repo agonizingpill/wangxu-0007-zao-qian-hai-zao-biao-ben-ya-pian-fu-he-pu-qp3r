@@ -50,6 +50,13 @@ class BenchmarkIn(OpticalIn):
     accepted: bool
 
 
+class ErratumIn(BaseModel):
+    benchmark_code: AssetCode
+    accepted: bool
+    note: str = Field(min_length=3, max_length=280)
+    version_no: int | None = Field(default=None, ge=1)
+
+
 class AttestationIn(BaseModel):
     approve: bool
     observations: str = Field(min_length=5, max_length=280)

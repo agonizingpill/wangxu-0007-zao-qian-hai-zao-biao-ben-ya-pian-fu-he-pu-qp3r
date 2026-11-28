@@ -1,5 +1,6 @@
 """Install reference folios and a demonstration accession under a natural key."""
 from domain.benchmarks import insert_benchmark
+from domain.calibration import ensure_baseline
 from domain.demo_cards import portfolios
 
 
@@ -22,3 +23,4 @@ def seed(conn):
         """, (user_id, user_id))
     for card in portfolios():
         insert_benchmark(conn, card, demo=True)
+    ensure_baseline(conn, user_id)

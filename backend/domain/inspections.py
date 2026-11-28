@@ -1,4 +1,10 @@
-"""Check pairs before queueing, then persist model evidence for both sheets."""
+"""Check pairs before queueing, then persist model evidence for both sheets.
+
+The optical check is scored against the version that was active when the
+inspection was submitted.  That version number is stored in the job payload, so
+a restarted worker or a run that only begins after a later release still scores
+against the submission-time snapshot instead of the newly active one.
+"""
 from fastapi import APIRouter, Depends
 from psycopg.types.json import Jsonb
 
@@ -6,10 +12,10 @@ from core.access import allow
 from core.db import transaction
 from core.errors import DomainError
 from core.jobs import enqueue
-from domain.benchmarks import latest_benchmarks
+from domain.calibration import require_active, version_cards
 from domain.contracts import Orientation
 from domain.intake import get_accession
-from domain.quality_model import CUTOFF, MIN_VALIDATION, run_model
+from domain.quality_model import CUTOFF, run_model
 from domain.sleeves import read_pair
 
 router = APIRouter(tags=["Optical inspection"])
@@ -47,21 +53,32 @@ def schedule_inspection(accession: str, _actor=Depends(allow("admin", "operator"
         queued = conn.execute("""
             SELECT id,kind,status FROM jobs WHERE kind='sheet_optics' AND status='queued' AND payload->>'accession'=%s
             """, (accession,)).fetchone()
-        return queued or enqueue(conn, "sheet_optics", {"accession": accession})
+        if queued:
+            return queued
+        version = require_active(conn)
+        return enqueue(conn, "sheet_optics", {
+            "accession": accession,
+            "calibration_version": version["version_no"],
+        })
 
 
-def finish_inspection(conn, accession):
+def finish_inspection(conn, accession, calibration_version):
     get_accession(conn, accession, lock=True)
     observations = inspectable_pair(conn, accession)
-    scores, provenance = run_model(latest_benchmarks(conn), observations)
-    recommended = min(scores.values()) >= CUTOFF and provenance["balanced_accuracy"] >= MIN_VALIDATION
+    archive = version_cards(conn, calibration_version)
+    scores, provenance = run_model(archive, observations)
+    provenance["calibration_version"] = calibration_version
+    recommended = min(scores.values()) >= CUTOFF and provenance["folds_validated"]
     job = conn.execute("""
         SELECT id FROM jobs WHERE kind='sheet_optics' AND status='queued' AND payload->>'accession'=%s
         """, (accession,)).fetchone()
     conn.execute("""
         INSERT INTO pair_inspections
-            (accession,job_id,retained_probability,exchange_probability,recommended,model_evidence)
-        VALUES (%s,%s,%s,%s,%s,%s)
-        """, (accession, job["id"], scores["retained"], scores["exchange"], recommended, Jsonb(provenance))
+            (accession,job_id,retained_probability,exchange_probability,recommended,
+             calibration_version,model_evidence)
+        VALUES (%s,%s,%s,%s,%s,%s,%s)
+        """, (accession, job["id"], scores["retained"], scores["exchange"], recommended,
+              calibration_version, Jsonb(provenance))
     )
-    return {"accession": accession, "probabilities": scores, "recommended": recommended, "model_evidence": provenance}
+    return {"accession": accession, "calibration_version": calibration_version,
+            "probabilities": scores, "recommended": recommended, "model_evidence": provenance}

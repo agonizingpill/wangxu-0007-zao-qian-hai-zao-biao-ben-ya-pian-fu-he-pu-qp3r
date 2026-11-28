@@ -19,10 +19,6 @@ def insert_benchmark(conn, body: BenchmarkIn, demo=False):
         """, (body.benchmark_code, body.archive_portfolio, *values(body), body.accepted)).fetchone()
 
 
-def latest_benchmarks(conn):
-    return conn.execute("SELECT * FROM optical_benchmarks ORDER BY benchmark_code LIMIT 1000").fetchall()
-
-
 @router.post("", status_code=201)
 def add_benchmark(body: BenchmarkIn, _actor=Depends(allow("admin"))):
     with transaction() as conn:

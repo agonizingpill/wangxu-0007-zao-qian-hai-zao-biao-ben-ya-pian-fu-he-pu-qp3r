@@ -38,17 +38,25 @@ docker compose down
 | `GET/POST /accessions`、`GET /accessions/{accession}` | 查入藏、登记柜位和交换权限 |
 | `GET /accessions/{accession}/sheets`、`PUT /accessions/{accession}/sheets/{side}` | 分别登记馆内留存和交换副本，纠正副本方向 |
 | `GET /optical-benchmarks/portfolios`、`POST /optical-benchmarks` | 核实标定覆盖和登记历史参考 |
+| `POST /optical-benchmarks/errata`、`GET /optical-benchmarks/versions[/active\|/{version_no}]` | 报参考卡勘误、查候选版与生效版 |
+| `POST /optical-benchmarks/versions`、`…/{version_no}/submit`、`…/release`、`…/rebase` | 起稿候选、送审、发布、把落选候选合入新生效版 |
 | `GET/POST /accessions/{accession}/inspection`、`GET /jobs/{id}` | 发起光学检查、查等待状态和完成证据 |
 | `GET /accessions/{accession}/attestations`、`POST /accessions/{accession}/attestations/{side}` | 逐份完成独立签认 |
 | `POST /accessions/{accession}/exchange`、`GET /exchange/certificates` | 签发并查阅馆际凭证 |
 
 ## 光学检查口径
 
-将分辨率、边缘余量、折痕比例、反光比例、标签可读性和背景类型的一次独热编码输入模型。互信息按固定种子 27 选前四项，使用高斯朴素贝叶斯分类历史可交换性。每折只用训练档案册选择特征，再按档案册分组留出三折评估。至少三个既有通过又有拒绝样本的档案册方可拟合。模型平衡准确率低于 0.75 或任一片质量概率低于 0.72 时，现场签发条件不满足。任务证据包含两片概率、留出档案册、选中特征和历史记录 SHA-256。演示数据是合成扫描记录。
+将分辨率、边缘余量、折痕比例、反光比例、标签可读性和背景类型的一次独热编码输入模型。互信息按固定种子 27 选前四项，使用高斯朴素贝叶斯分类历史可交换性。每折只用训练档案册选择特征，再按档案册分组留出三折评估。至少三个既有通过又有拒绝样本的档案册方可拟合。三折中任一份平衡准确率低于 0.75 即不得发布；两片质量概率任一低于 0.72 时，现场签发条件不满足。任务证据包含两片概率、留出档案册、选中特征和历史记录 SHA-256。演示数据是合成扫描记录。
+
+## 参考卡订正版本
+
+参考卡偶有通过/拒绝记反。`POST /optical-benchmarks/errata` 把勘误记入候选版：未指定 `version_no` 时进当前接稿的草稿版，候选送审后再报的勘误自动开下一版，不改动送审中的快照。`POST /optical-benchmarks/versions` 可从生效版另起并行候选，供同版起稿的两份候选先后提交。`submit` 冻结卡面并算出验证证据；`release` 只在三折全部达 0.75 且该候选仍起稿于现行生效版时生效，先发布者生效。同版另一份候选此时发布会被拒，须用 `rebase` 合入新的生效版再送审。发布把原生效版标为被取代，全程只保留一个生效版。
+
+光学检查在送审时把当时的生效版号写入任务，评分与恢复后的重跑都按该版冻结快照计算，因此换版或中断恢复都不会改用新模型；检查记录与模型证据都带 `calibration_version`，可直接查到实算版本。
 
 ## 本地开发和目录
 
-Python 3.11 与 FastAPI 提供接口，scikit-learn 提供估计，PostgreSQL 保存档案和任务，Redis 提供运行心跳，Nginx 转发请求。`backend/domain` 管理业务模块和种子，`backend/migrations` 中分别定义入档、质量卡与复核凭证，`backend/core` 管理认证、报错、队列和审计。
+Python 3.11 与 FastAPI 提供接口，scikit-learn 提供估计，PostgreSQL 保存档案和任务，Redis 提供运行心跳，Nginx 转发请求。`backend/domain` 管理业务模块和种子，`backend/migrations` 中分别定义入档、质量卡、复核凭证与订正版本，`backend/core` 管理认证、报错、队列和审计。
 
 `retained`、`exchange` 表示留存与拟交换两侧，`label_up`、`label_down` 表示归档标签方向。枚举在 `domain/contracts.py`、`migrations/010_accession.sql` 及配对检查中使用。环境变量见 `.env.example`。本地可启动 PostgreSQL 和 Redis 后，在 `backend` 安装 `requirements.txt`，设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`、`PROJECT_ID` 后分别运行 `uvicorn main:app` 和 `python -m core.queue_worker`。种子命令按自然键重复执行。
 
